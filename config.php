@@ -58,19 +58,40 @@ function getDbConnection(): PDO
         return $pdo;
     }
 
-    $host = envVal('DB_HOST', 'localhost');
-    $port = envVal('DB_PORT', '3306');
-    $db   = envVal('DB_NAME', 'product_inventory_db');
-    $user = envVal('DB_USER', 'root');
-    $pass = envVal('DB_PASS', '');
-
-    $dsn = "mysql:host={$host};port={$port};dbname={$db};charset=utf8mb4";
-    $pdo = new PDO($dsn, $user, $pass, [
+    $options = [
         PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
         PDO::ATTR_EMULATE_PREPARES   => false,
-    ]);
+    ];
 
+    // Vercel + Neon aksar DATABASE_URL (ya POSTGRES_URL) inject karta hai
+    $databaseUrl = envVal('DATABASE_URL', envVal('POSTGRES_URL', ''));
+    if ($databaseUrl !== '') {
+        $parts = parse_url($databaseUrl);
+        if ($parts !== false && !empty($parts['host'])) {
+            $host = $parts['host'];
+            $port = isset($parts['port']) ? (string)$parts['port'] : '5432';
+            $db   = isset($parts['path']) ? ltrim($parts['path'], '/') : 'neondb';
+            $user = isset($parts['user']) ? urldecode($parts['user']) : '';
+            $pass = isset($parts['pass']) ? urldecode($parts['pass']) : '';
+
+            $dsn = "pgsql:host={$host};port={$port};dbname={$db};sslmode=require";
+            $pdo = new PDO($dsn, $user, $pass, $options);
+            return $pdo;
+        }
+    }
+
+    // Fallback: PG* ya DB_* env variables (local Postgres ke liye)
+    $host = envVal('PGHOST', envVal('DB_HOST', 'localhost'));
+    $port = envVal('PGPORT', envVal('DB_PORT', '5432'));
+    $db   = envVal('PGDATABASE', envVal('DB_NAME', 'neondb'));
+    $user = envVal('PGUSER', envVal('DB_USER', 'postgres'));
+    $pass = envVal('PGPASSWORD', envVal('DB_PASS', ''));
+
+    $sslMode = ($host === 'localhost' || $host === '127.0.0.1') ? 'disable' : 'require';
+    $dsn = "pgsql:host={$host};port={$port};dbname={$db};sslmode={$sslMode}";
+
+    $pdo = new PDO($dsn, $user, $pass, $options);
     return $pdo;
 }
 
@@ -82,7 +103,8 @@ function startSecureSession(): void
 
     $isHttps = (
         (!empty($_SERVER['HTTPS']) && strtolower((string)$_SERVER['HTTPS']) !== 'off') ||
-        (isset($_SERVER['SERVER_PORT']) && (int)$_SERVER['SERVER_PORT'] === 443)
+        (isset($_SERVER['SERVER_PORT']) && (int)$_SERVER['SERVER_PORT'] === 443) ||
+        (!empty($_SERVER['HTTP_X_FORWARDED_PROTO']) && strtolower((string)$_SERVER['HTTP_X_FORWARDED_PROTO']) === 'https')
     );
 
     session_set_cookie_params([
